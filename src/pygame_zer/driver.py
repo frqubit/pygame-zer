@@ -2,9 +2,11 @@ import enum
 
 import pygame
 
+from pygame_zer.hitbox import CollideResult
+
 from .camera import Camera
 from .shape import Shape
-from .types import Color, Rectf, Vec2f
+from .types import Color, FAble, RectfAble, Vec2fAble, f, vec2f
 
 
 class DriverFlags(enum.Flag):
@@ -16,26 +18,38 @@ class DriverFlags(enum.Flag):
 
     Attributes
     ----------
-    EMPTY
-        A featureless flag. This only exists to create
-        a starting state for building optional flag
-        features. Disabled by default
     ZOOMABLE
         Allow zooming in and out. Enabled by default
     EXPLORABLE
         Allow panning up/down/left/right. Enabled by default
     NOCACHE
         Disable caching, may reduce performance. Disabled by default
+
+    Methods
+    -------
+    default() : DriverFlags
+        Returns the default flags
+    empty() : DriverFlags
+        Returns empty flags
     """
 
-    EMPTY = 1
-    ZOOMABLE = 2
-    EXPLORABLE = 4
-    NOCACHE = 8
+    _NONE = 0
+    ZOOMABLE = 1
+    EXPLORABLE = 2
+    NOCACHE = 4
 
+    @staticmethod
+    def empty():
+        """Returns empty flags"""
+        return DriverFlags._NONE
 
-DEFAULT_FLAGS = DriverFlags.ZOOMABLE | DriverFlags.EXPLORABLE
-"""The default flags for a driver"""
+    @staticmethod
+    def default():
+        """Returns the default flags
+
+        The default driver flags enable zooming and exploring
+        """
+        return DriverFlags.ZOOMABLE | DriverFlags.EXPLORABLE
 
 
 class Driver:
@@ -66,10 +80,13 @@ class Driver:
         by shape classes.
     """
 
-    def __init__(self, surface: pygame.Surface, flags: DriverFlags = DEFAULT_FLAGS):
+    def __init__(
+        self, surface: pygame.Surface, flags: DriverFlags = DriverFlags.default()
+    ):
         self.camera = Camera(surface, (0, 0), surface.get_size(), 1)
         self._drawer = DriverDrawer(self.camera)
         self.flags = flags
+        self.zoom_sensitivity = f(1.1)
 
     @property
     def draw(self):
@@ -119,11 +136,26 @@ class Driver:
             and event.type == pygame.MOUSEMOTION
             and event.buttons[0]
         ):
-            self.camera.translate(event.rel)
+            self.camera.translate((-event.rel[0], -event.rel[1]))
             return True
-        elif DriverFlags.ZOOMABLE in self.flags and event.type == pygame.MOUSEWHEEL:
-            self.camera.zoom(event.y)
+        elif (
+            DriverFlags.ZOOMABLE in self.flags
+            and event.type == pygame.MOUSEWHEEL
+            and event.y != 0
+        ):
+            if DriverFlags.EXPLORABLE in self.flags:
+                mouse_pos = pygame.mouse.get_pos()
+                self.camera.zoom_with_focus(event.y * self.zoom_sensitivity, mouse_pos)
+            else:
+                self.camera.zoom(event.y * self.zoom_sensitivity)
             return True
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            mouse_world_pos = self.camera.point_to_world(event.pos)
+            for shape in self._drawer.shapes:
+                if shape.onclick is not None and shape.hitbox.contains_point(
+                    mouse_world_pos
+                ):
+                    shape.onclick()
         return False
 
 
@@ -150,9 +182,10 @@ class DriverDrawer:
 
     def __call__(self):
         for shape in self.shapes:
-            shape.draw(self.camera)
+            if self.camera.hitbox.collides_hitbox(shape.hitbox) != CollideResult.NO:
+                shape.draw(self.camera)
 
-    def circle(self, color: Color, center: Vec2f, radius: float, width: float = 0):
+    def circle(self, color: Color, center: Vec2fAble, radius: FAble, width: FAble = 0):
         """Draw a circle immediately"""
         center = self.camera.point_to_camera(center)
         radius = self.camera.distance_to_camera(radius)
@@ -161,9 +194,15 @@ class DriverDrawer:
         # outlineRadius = ((self.outlineWidth + self.radius) / self.radius) * radius
         # if self.outline is not None:
         #     pygame.draw.circle(camera.surface, self.outline, center, outlineRadius)
-        pygame.draw.circle(self.camera.surface, color, center, radius, width=int(width))
+        pygame.draw.circle(
+            self.camera.surface,
+            color,
+            (int(center[0]), int(center[1])),
+            int(radius),
+            width=int(width),
+        )
 
-    def rect(self, color: Color, rect: Rectf, width: float = 0):
+    def rect(self, color: Color, rect: RectfAble, width: FAble = 0):
         """Draw a rectangle immediately"""
         topleft = self.camera.point_to_camera(rect[0:2])
         size = [self.camera.distance_to_camera(x) for x in rect[2:]]
@@ -173,17 +212,25 @@ class DriverDrawer:
             self.camera.surface,
             color,
             (
-                topleft[0] - width,
-                topleft[1] - width,
-                size[0] + width * 2,
-                size[1] + width * 2,
+                int(topleft[0] - width),
+                int(topleft[1] - width),
+                int(size[0] + width * 2),
+                int(size[1] + width * 2),
             ),
             width=int(width),
         )
 
-    def line(self, color: Color, start_pos: Vec2f, end_pos: Vec2f, width: float = 1):
+    def line(
+        self, color: Color, start_pos: Vec2fAble, end_pos: Vec2fAble, width: FAble = 1
+    ):
         """Draw a line immediately"""
         p1 = self.camera.point_to_camera(start_pos)
         p2 = self.camera.point_to_camera(end_pos)
         width = int(self.camera.distance_to_camera(1))
-        pygame.draw.line(self.camera.surface, color, p1, p2, width=width)
+        pygame.draw.line(
+            self.camera.surface,
+            color,
+            (int(p1[0]), int(p1[1])),
+            (int(p2[0]), int(p2[1])),
+            width=width,
+        )
